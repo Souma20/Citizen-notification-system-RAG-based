@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Citizen Notification System</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+        h1 {
+            color: #667eea;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 30px;
+            border-bottom: 2px solid #eee;
+        }
+        .tab {
+            padding: 12px 24px;
+            cursor: pointer;
+            background: none;
+            border: none;
+            font-size: 16px;
+            color: #666;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s;
+            font-weight: 500;
+        }
+        .tab:hover {
+            color: #667eea;
+        }
+        .tab.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+        }
+        .tab-content {
+            display: none;
+            animation: fadeIn 0.3s;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 500;
+            font-size: 14px;
+        }
+        input, select, textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #eee;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: border 0.3s;
+            font-family: inherit;
+        }
+        input:focus, select:focus, textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        button {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            font-weight: 600;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        button:active {
+            transform: translateY(0);
+        }
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .notification-card {
+            background: #f8f9fa;
+            padding: 20px;
+            border-left: 4px solid #667eea;
+            border-radius: 10px;
+            margin-bottom: 15px;
+            transition: transform 0.2s;
+        }
+        .notification-card:hover {
+            transform: translateX(5px);
+        }
+        .notification-card.high {
+            border-left-color: #ff6b6b;
+            background: #fff5f5;
+        }
+        .notification-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            font-size: 12px;
+            color: #666;
+        }
+        .priority-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .priority-high {
+            background: #ff6b6b;
+            color: white;
+        }
+        .priority-normal {
+            background: #51cf66;
+            color: white;
+        }
+        .notification-content {
+            color: #333;
+            line-height: 1.6;
+            margin-bottom: 10px;
+        }
+        .notification-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        .btn-small {
+            padding: 8px 16px;
+            font-size: 13px;
+            width: auto;
+            background: #667eea;
+        }
+        .btn-small.secondary {
+            background: #868e96;
+        }
+        .message {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+            animation: slideDown 0.3s;
+        }
+        @keyframes slideDown {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .message.info {
+            background: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+        }
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 15px;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+        .empty-state-icon {
+            font-size: 48px;
+            margin-bottom: 15px;
+        }
+        .citizen-info {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+        .citizen-info h3 {
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 16px;
+        }
+        .citizen-info p {
+            margin: 5px 0;
+            font-size: 14px;
+            color: #555;
+        }
+        .service-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        .service-card {
+            background: #fff;
+            border: 2px solid #eee;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+        }
+        .service-card h4 {
+            color: #667eea;
+            margin-bottom: 8px;
+        }
+        .service-category {
+            display: inline-block;
+            background: #e9ecef;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            margin-bottom: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏛️ Citizen Notification System</h1>
+        <p class="subtitle">AI-Powered Personalized Government Services & Alerts</p>
+        
+        <div class="tabs">
+            <button class="tab active" onclick="switchTab('register', event)">Register Citizen</button>
+            <button class="tab" onclick="switchTab('generate', event)">Generate Notification</button>
+            <button class="tab" onclick="switchTab('view', event)">My Notifications</button>
+            <button class="tab" onclick="switchTab('services', event)">All Services</button>
+        </div>
+        
+        <!-- Register Tab -->
+        <div id="register" class="tab-content active">
+            <div id="register-message" class="message"></div>
+            <form onsubmit="registerCitizen(event)">
+                <div class="form-group">
+                    <label>🆔 National ID:</label>
+                    <input type="text" id="national_id" placeholder="Enter your national ID" required>
+                    <small style="color: #666; font-size: 12px;">Your ID will be securely hashed for privacy</small>
+                </div>
+                <div class="form-group">
+                    <label>👤 Age Range:</label>
+                    <select id="age_range" required>
+                        <option value="">Select age range...</option>
+                        <option value="18-29">18-29 years</option>
+                        <option value="30-49">30-49 years</option>
+                        <option value="50-64">50-64 years</option>
+                        <option value="65+">65+ years</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>📍 Location Zone:</label>
+                    <input type="text" id="location_zone" placeholder="e.g., Zone-A, District-1" required>
+                </div>
+                <div class="form-group">
+                    <label>💼 Occupation Category:</label>
+                    <select id="occupation_category" required>
+                        <option value="">Select occupation...</option>
+                        <option value="employed">Employed</option>
+                        <option value="self-employed">Self-Employed</option>
+                        <option value="business-owner">Business Owner</option>
+                        <option value="student">Student</option>
+                        <option value="retired">Retired</option>
+                        <option value="unemployed">Unemployed</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>🌐 Language Preference:</label>
+                    <select id="language_preference">
+                        <option value="en">English</option>
+                        <option value="hi">Hindi</option>
+                        <option value="es">Spanish</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>📅 Notification Frequency:</label>
+                    <select id="notification_frequency">
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                    </select>
+                </div>
+                <button type="submit" id="register-btn">Register Citizen</button>
+            </form>
+        </div>
+        
+        <!-- Generate Tab -->
+        <div id="generate" class="tab-content">
+            <div id="generate-message" class="message"></div>
+            <div id="citizen-info-display" class="citizen-info" style="display: none;"></div>
+            
+            <div class="form-group">
+                <label>Citizen ID:</label>
+                <input type="text" id="gen_citizen_id" placeholder="Enter citizen ID from registration">
+            </div>
+            <button onclick="generateNotification()" id="generate-btn">🤖 Generate AI Notification</button>
+            
+            <div id="generated-notification" style="margin-top: 30px; display: none;">
+                <h3 style="color: #667eea; margin-bottom: 15px;">Generated Notification:</h3>
+                <div id="notification-display" class="notification-card"></div>
+            </div>
+        </div>
+        
+        <!-- View Tab -->
+        <div id="view" class="tab-content">
+            <div id="view-message" class="message"></div>
+            
+            <div class="form-group">
+                <label>Citizen ID:</label>
+                <input type="text" id="view_citizen_id" placeholder="Enter your citizen ID">
+            </div>
+            <button onclick="viewNotifications()" id="view-btn">View My Notifications</button>
+            
+            <div id="notifications-list" style="margin-top: 30px;"></div>
+        </div>
+        
+        <!-- Services Tab -->
+        <div id="services" class="tab-content">
+            <div id="services-message" class="message"></div>
+            <button onclick="loadServices()" style="margin-bottom: 20px;">🔄 Refresh Services</button>
+            <div id="services-list" class="service-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:8000';
+        let currentCitizenId = null;
+
+        // Tab switching
+        function switchTab(tabName, event) {
+            document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+            
+            event.target.classList.add('active');
+            document.getElementById(tabName).classList.add('active');
+            
+            // Load services when switching to services tab
+            if (tabName === 'services') {
+                loadServices();
+            }
+        }
+
+        // Show message
+        function showMessage(elementId, message, type) {
+            const messageEl = document.getElementById(elementId);
+            messageEl.textContent = message;
+            messageEl.className = `message ${type}`;
+            messageEl.style.display = 'block';
+            setTimeout(() => {
+                messageEl.style.display = 'none';
+            }, 5000);
+        }
+
+        // Register citizen
+        async function registerCitizen(event) {
+            event.preventDefault();
+            const btn = document.getElementById('register-btn');
+            btn.disabled = true;
+            btn.textContent = 'Registering...';
+
+            const data = {
+                national_id: document.getElementById('national_id').value,
+                age_range: document.getElementById('age_range').value,
+                location_zone: document.getElementById('location_zone').value,
+                occupation_category: document.getElementById('occupation_category').value,
+                language_preference: document.getElementById('language_preference').value,
+                notification_frequency: document.getElementById('notification_frequency').value,
+                registered_services: []
+            };
+
+            try {
+                const response = await fetch(`${API_URL}/api/citizens/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('register-message', 
+                        `✅ Registration successful! Your Citizen ID: ${result.citizen_id}. Please save this ID!`, 
+                        'success');
+                    currentCitizenId = result.citizen_id;
+                    event.target.reset();
+                    
+                    // Copy to clipboard
+                    navigator.clipboard.writeText(result.citizen_id);
+                    alert(`Citizen ID copied to clipboard: ${result.citizen_id}`);
+                } else {
+                    showMessage('register-message', `❌ Error: ${result.detail}`, 'error');
+                }
+            } catch (error) {
+                showMessage('register-message', `❌ Network error: ${error.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Register Citizen';
+            }
+        }
+
+        // Generate notification
+        async function generateNotification() {
+            const citizenId = document.getElementById('gen_citizen_id').value.trim();
+            if (!citizenId) {
+                showMessage('generate-message', '⚠️ Please enter a citizen ID', 'error');
+                return;
+            }
+
+            const btn = document.getElementById('generate-btn');
+            btn.disabled = true;
+            btn.textContent = '🤖 Generating with AI...';
+
+            try {
+                const response = await fetch(`${API_URL}/api/notifications/generate/${citizenId}`, {
+                    method: 'POST'
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('generate-message', 
+                        `✅ Notification generated successfully! Found ${result.relevant_services} relevant services.`, 
+                        'success');
+                    
+                    // Display notification
+                    document.getElementById('generated-notification').style.display = 'block';
+                    const notifCard = document.getElementById('notification-display');
+                    notifCard.className = `notification-card ${result.priority}`;
+                    notifCard.innerHTML = `
+                        <div class="notification-meta">
+                            <span>📋 ID: ${result.notification_id.substring(0, 8)}...</span>
+                            <span class="priority-badge priority-${result.priority}">${result.priority}</span>
+                        </div>
+                        <div class="notification-content">${result.content}</div>
+                        <div style="font-size: 12px; color: #666; margin-top: 10px;">
+                            ℹ️ Based on ${result.relevant_services} relevant government services
+                        </div>
+                    `;
+                } else {
+                    showMessage('generate-message', `❌ Error: ${result.detail}`, 'error');
+                }
+            } catch (error) {
+                showMessage('generate-message', `❌ Network error: ${error.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '🤖 Generate AI Notification';
+            }
+        }
+
+        // View notifications
+        async function viewNotifications() {
+            const citizenId = document.getElementById('view_citizen_id').value.trim();
+            if (!citizenId) {
+                showMessage('view-message', '⚠️ Please enter a citizen ID', 'error');
+                return;
+            }
+
+            const btn = document.getElementById('view-btn');
+            btn.disabled = true;
+            btn.textContent = 'Loading...';
+
+            const listEl = document.getElementById('notifications-list');
+            listEl.innerHTML = '<div class="loading"><div class="spinner"></div>Loading notifications...</div>';
+
+            try {
+                const response = await fetch(`${API_URL}/api/notifications/${citizenId}`);
+                const notifications = await response.json();
+
+                if (response.ok) {
+                    if (notifications.length === 0) {
+                        listEl.innerHTML = `
+                            <div class="empty-state">
+                                <div class="empty-state-icon">📭</div>
+                                <h3>No Notifications</h3>
+                                <p>You don't have any notifications yet. Generate one to get started!</p>
+                            </div>
+                        `;
+                    } else {
+                        listEl.innerHTML = notifications.map(notif => `
+                            <div class="notification-card ${notif.priority}">
+                                <div class="notification-meta">
+                                    <span>📅 ${new Date(notif.created_at).toLocaleString()}</span>
+                                    <span class="priority-badge priority-${notif.priority}">${notif.priority}</span>
+                                </div>
+                                <div class="notification-content">${notif.content}</div>
+                                <div class="notification-actions">
+                                    <button class="btn-small" onclick="markAsRead('${notif.id}')">
+                                        ✓ Mark as Read
+                                    </button>
+                                    <button class="btn-small secondary">
+                                        Status: ${notif.status}
+                                    </button>
+                                </div>
+                            </div>
+                        `).join('');
+                        showMessage('view-message', `✅ Loaded ${notifications.length} notification(s)`, 'success');
+                    }
+                } else {
+                    listEl.innerHTML = '';
+                    showMessage('view-message', '❌ Failed to load notifications', 'error');
+                }
+            } catch (error) {
+                listEl.innerHTML = '';
+                showMessage('view-message', `❌ Network error: ${error.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'View My Notifications';
+            }
+        }
+
+        // Mark notification as read
+        async function markAsRead(notificationId) {
+            try {
+                const response = await fetch(`${API_URL}/api/notifications/${notificationId}/read`, {
+                    method: 'PUT'
+                });
+
+                if (response.ok) {
+                    showMessage('view-message', '✅ Notification marked as read', 'success');
+                    viewNotifications();  // Reload
+                }
+            } catch (error) {
+                showMessage('view-message', `❌ Error: ${error.message}`, 'error');
+            }
+        }
+
+        // Load all services
+        async function loadServices() {
+            const listEl = document.getElementById('services-list');
+            listEl.innerHTML = '<div class="loading"><div class="spinner"></div>Loading government services...</div>';
+
+            try {
+                const response = await fetch(`${API_URL}/api/services`);
+                const services = await response.json();
+
+                if (response.ok && services.length > 0) {
+                    listEl.innerHTML = services.map(service => `
+                        <div class="service-card">
+                            <span class="service-category">${service.category}</span>
+                            <h4>${service.title}</h4>
+                            <p style="color: #666; font-size: 14px; margin-top: 8px;">
+                                ${service.description}
+                            </p>
+                        </div>
+                    `).join('');
+                    showMessage('services-message', `✅ Loaded ${services.length} government services`, 'success');
+                } else {
+                    listEl.innerHTML = `
+                        <div class="empty-state">
+                            <div class="empty-state-icon">📋</div>
+                            <h3>No Services Available</h3>
+                            <p>Run the database initialization script first!</p>
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                listEl.innerHTML = '';
+                showMessage('services-message', `❌ Network error: ${error.message}`, 'error');
+            }
+        }
+
+        // Check API status on load
+        window.addEventListener('load', async () => {
+            try {
+                const response = await fetch(`${API_URL}/`);
+                if (response.ok) {
+                    console.log('✅ API is running');
+                }
+            } catch (error) {
+                alert('⚠️ Backend API is not running! Please start it first with: python backend/api/main.py');
+            }
+        });
+    </script>
+</body>
+</html>

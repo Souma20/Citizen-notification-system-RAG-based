@@ -1,0 +1,5 @@
+backend/__pycache__/
+backend/models/__pycache__/
+backend/rag/__pycache__/
+/venv/
+backend/services/__pycache__/

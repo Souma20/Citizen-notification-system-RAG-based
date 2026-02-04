@@ -1,0 +1,1764 @@
+# Complete Setup Guide - Free Local Citizen Notification System
+
+## Prerequisites
+✅ VS Code installed
+✅ Python 3.10+ installed
+✅ Ollama installed with llama3:8b
+✅ Already in `citizen_notifications` directory
+✅ 8GB+ RAM recommended
+
+## Part 1: Initial Project Setup
+
+### Step 1: Create Project Structure
+Open terminal in VS Code (Ctrl + ` or Terminal → New Terminal)
+
+```bash
+# Create project structure (you're already in citizen_notifications)
+mkdir backend frontend data configs tests
+mkdir backend/api backend/services backend/models backend/utils backend/rag
+mkdir data/documents data/embeddings data/sqlite
+mkdir frontend/static frontend/templates
+
+# Verify structure
+ls -la
+```
+
+### Step 2: Create Python Virtual Environment
+```bash
+# Create virtual environment
+python -m venv venv
+
+# Activate it
+# On Windows:
+venv\Scripts\activate
+# On Mac/Linux:
+source venv/bin/activate
+```
+
+### Step 3: Create requirements.txt
+```bash
+# Create requirements.txt file
+cat > requirements.txt << 'EOF'
+# Core Framework
+fastapi==0.109.0
+uvicorn==0.27.0
+pydantic==2.5.0
+python-multipart==0.0.6
+
+# Local LLM
+ollama==0.1.6
+langchain==0.1.0
+langchain-community==0.0.13
+
+# Embeddings & Vector DB
+sentence-transformers==2.2.2
+chromadb==0.4.22
+faiss-cpu==1.7.4
+
+# Database
+sqlalchemy==2.0.25
+aiosqlite==0.19.0
+
+# Task Queue
+celery==5.3.4
+redis==5.0.1
+
+# Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+python-dotenv==1.0.0
+
+# Utilities
+pandas==2.1.4
+numpy==1.26.3
+httpx==0.26.0
+
+# Development
+pytest==7.4.4
+pytest-asyncio==0.23.3
+black==23.12.1
+EOF
+
+# Install dependencies
+pip install -r requirements.txt
+```
+
+### Step 4: Verify Ollama Installation
+```bash
+# Verify
+ollama list
+
+# You should see llama3:8b in the list
+# If not, pull it:
+ollama pull llama3:8b
+
+# Test Ollama is running
+ollama run llama3:8b "Hello"
+# Press Ctrl+D to exit the interactive mode
+```
+
+### Step 5: Install Redis (Optional - for future scaling)
+```bash
+# For now, we'll skip Redis and use in-memory task queue
+# You can add it later when needed
+# Windows: Download from https://github.com/microsoftarchive/redis/releases
+# Mac: brew install redis
+# Linux: sudo apt-get install redis-server
+```
+
+## Part 2: Database Setup (SQLite - Free & Local)
+
+### Step 6: Create Database Schema
+Create file: `backend/models/database.py`
+```python
+from sqlalchemy import create_engine, Column, String, Integer, DateTime, Text, JSON, Boolean
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker
+from datetime import datetime
+import uuid
+
+Base = declarative_base()
+
+class Citizen(Base):
+    __tablename__ = "citizens"
+    
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    hashed_id = Column(String, unique=True, nullable=False)
+    age_range = Column(String)
+    location_zone = Column(String)
+    occupation_category = Column(String)
+    language_preference = Column(String, default='en')
+    notification_frequency = Column(String, default='weekly')
+    preferences = Column(JSON)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class CitizenService(Base):
+    __tablename__ = "citizen_services"
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    citizen_id = Column(String, nullable=False)
+    service_type = Column(String)
+    registration_date = Column(DateTime)
+    status = Column(String)
+    metadata = Column(JSON)
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    citizen_id = Column(String, nullable=False)
+    content = Column(Text)
+    notification_type = Column(String)
+    priority = Column(String)
+    status = Column(String, default='pending')
+    sent_at = Column(DateTime)
+    read_at = Column(DateTime)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class GovernmentService(Base):
+    __tablename__ = "government_services"
+    
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    title = Column(String, nullable=False)
+    category = Column(String)
+    description = Column(Text)
+    eligibility_criteria = Column(JSON)
+    deadlines = Column(JSON)
+    documents_required = Column(JSON)
+    content = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+# Database initialization
+DATABASE_URL = "sqlite:///./data/sqlite/citizens.db"
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+def init_db():
+    Base.metadata.create_all(bind=engine)
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+```
+
+### Step 7: Initialize Database
+Create file: `backend/init_db.py`
+```python
+from models.database import init_db, SessionLocal, GovernmentService
+from datetime import datetime
+import json
+
+def seed_sample_data():
+    """Add sample government services"""
+    db = SessionLocal()
+    
+    sample_services = [
+        {
+            "title": "Business License Renewal",
+            "category": "Business Services",
+            "description": "Annual renewal of business operating license",
+            "eligibility_criteria": {"occupation": ["self-employed", "business-owner"]},
+            "deadlines": [{"date": "2024-03-31", "description": "Annual renewal deadline"}],
+            "documents_required": ["Previous license", "Tax clearance", "Proof of address"],
+            "content": """Business License Renewal Notice:
+            All business owners must renew their operating licenses annually.
+            Deadline: March 31st each year.
+            Required documents: Previous license copy, tax clearance certificate, updated proof of business address.
+            Fee: Based on business category.
+            Penalty for late renewal: 10% additional fee per month.
+            You can renew online or visit nearest municipal office."""
+        },
+        {
+            "title": "Property Tax Payment",
+            "category": "Tax Services",
+            "description": "Annual property tax payment for homeowners",
+            "eligibility_criteria": {"occupation": ["homeowner", "property-owner"]},
+            "deadlines": [{"date": "2024-04-30", "description": "First installment due"}],
+            "documents_required": ["Property deed", "Previous tax receipt"],
+            "content": """Property Tax Payment Notice:
+            Annual property tax is calculated based on property value and location zone.
+            Payment can be made in two installments: April 30 and September 30.
+            5% discount for early payment (before March 15).
+            Online payment available through government portal.
+            Required: Property identification number and previous year's receipt."""
+        },
+        {
+            "title": "Senior Citizen Healthcare Benefits",
+            "category": "Healthcare",
+            "description": "Free healthcare services for citizens aged 65+",
+            "eligibility_criteria": {"age_range": ["65+"]},
+            "deadlines": [],
+            "documents_required": ["Age proof", "Residence proof", "Income certificate"],
+            "content": """Senior Citizen Healthcare Program:
+            Free healthcare benefits for citizens aged 65 and above.
+            Benefits include: Annual health checkup, medicine subsidies, emergency care.
+            How to apply: Visit nearest health center with required documents.
+            Valid for one year from registration date.
+            Renewal required annually with updated documents."""
+        },
+        {
+            "title": "Youth Employment Scheme",
+            "category": "Employment",
+            "description": "Job placement assistance for young adults",
+            "eligibility_criteria": {"age_range": ["18-29"]},
+            "deadlines": [{"date": "2024-02-28", "description": "Registration deadline"}],
+            "documents_required": ["Age proof", "Education certificates", "Resume"],
+            "content": """Youth Employment Scheme 2024:
+            Government initiative to provide job placement for youth aged 18-29.
+            Free skill training and job matching services.
+            Registration deadline: February 28, 2024.
+            Required documents: Age proof, educational certificates, updated resume.
+            Training duration: 2-6 months based on skill level.
+            Placement assistance in government and private sectors."""
+        },
+        {
+            "title": "Small Business Grant Program",
+            "category": "Business Services",
+            "description": "Financial assistance for small businesses",
+            "eligibility_criteria": {"occupation": ["self-employed", "entrepreneur"]},
+            "deadlines": [{"date": "2024-03-15", "description": "Application deadline"}],
+            "documents_required": ["Business plan", "Financial statements", "Registration certificate"],
+            "content": """Small Business Grant Program:
+            Grants up to $50,000 for eligible small businesses.
+            Focus areas: Technology, manufacturing, services.
+            Eligibility: Business operating for 1+ years, revenue under $500K.
+            Application deadline: March 15, 2024.
+            Required: Detailed business plan, last 2 years financial statements.
+            Selection based on growth potential and job creation."""
+        }
+    ]
+    
+    for service_data in sample_services:
+        service = GovernmentService(**service_data)
+        db.add(service)
+    
+    db.commit()
+    db.close()
+    print("✓ Database seeded with sample government services")
+
+if __name__ == "__main__":
+    print("Initializing database...")
+    init_db()
+    print("✓ Database tables created")
+    
+    print("Seeding sample data...")
+    seed_sample_data()
+    print("✓ Setup complete!")
+```
+
+Run it:
+```bash
+python backend/init_db.py
+```
+
+## Part 3: RAG Implementation with ChromaDB (Free)
+
+### Step 8: Document Processing & Embedding
+Create file: `backend/rag/document_processor.py`
+```python
+from sentence_transformers import SentenceTransformer
+from typing import List, Dict
+import chromadb
+from chromadb.config import Settings
+import hashlib
+
+class DocumentProcessor:
+    def __init__(self):
+        # Free local embedding model
+        self.embeddings_model = SentenceTransformer('all-MiniLM-L6-v2')
+        
+        # Local ChromaDB
+        self.chroma_client = chromadb.Client(Settings(
+            chroma_db_impl="duckdb+parquet",
+            persist_directory="./data/embeddings"
+        ))
+        
+        # Create or get collection
+        self.collection = self.chroma_client.get_or_create_collection(
+            name="government_services",
+            metadata={"hnsw:space": "cosine"}
+        )
+    
+    def chunk_text(self, text: str, chunk_size: int = 500) -> List[str]:
+        """Split text into chunks"""
+        words = text.split()
+        chunks = []
+        current_chunk = []
+        current_size = 0
+        
+        for word in words:
+            current_chunk.append(word)
+            current_size += len(word) + 1
+            
+            if current_size >= chunk_size:
+                chunks.append(' '.join(current_chunk))
+                current_chunk = []
+                current_size = 0
+        
+        if current_chunk:
+            chunks.append(' '.join(current_chunk))
+        
+        return chunks
+    
+    def process_and_store_documents(self, services: List[Dict]):
+        """Process government services and store in vector DB"""
+        documents = []
+        metadatas = []
+        ids = []
+        
+        for service in services:
+            # Create full text
+            full_text = f"""
+            Title: {service['title']}
+            Category: {service['category']}
+            Description: {service['description']}
+            Content: {service.get('content', '')}
+            """
+            
+            # Chunk the text
+            chunks = self.chunk_text(full_text)
+            
+            for idx, chunk in enumerate(chunks):
+                chunk_id = hashlib.md5(
+                    f"{service['id']}-{idx}".encode()
+                ).hexdigest()
+                
+                documents.append(chunk)
+                metadatas.append({
+                    'service_id': service['id'],
+                    'title': service['title'],
+                    'category': service['category'],
+                    'chunk_index': idx
+                })
+                ids.append(chunk_id)
+        
+        # Add to ChromaDB
+        self.collection.add(
+            documents=documents,
+            metadatas=metadatas,
+            ids=ids
+        )
+        
+        print(f"✓ Processed and stored {len(documents)} document chunks")
+    
+    def search_relevant_services(self, query: str, top_k: int = 5) -> List[Dict]:
+        """Search for relevant services"""
+        results = self.collection.query(
+            query_texts=[query],
+            n_results=top_k
+        )
+        
+        return [
+            {
+                'content': doc,
+                'metadata': meta,
+                'distance': dist
+            }
+            for doc, meta, dist in zip(
+                results['documents'][0],
+                results['metadatas'][0],
+                results['distances'][0]
+            )
+        ]
+```
+
+### Step 9: Create Embedding Script
+Create file: `backend/create_embeddings.py`
+```python
+from rag.document_processor import DocumentProcessor
+from models.database import SessionLocal, GovernmentService
+
+def create_embeddings():
+    """Create embeddings for all government services"""
+    db = SessionLocal()
+    
+    # Get all services
+    services = db.query(GovernmentService).all()
+    
+    # Convert to dict
+    services_data = [
+        {
+            'id': s.id,
+            'title': s.title,
+            'category': s.category,
+            'description': s.description,
+            'content': s.content
+        }
+        for s in services
+    ]
+    
+    # Process and store
+    processor = DocumentProcessor()
+    processor.process_and_store_documents(services_data)
+    
+    print("✓ Embeddings created successfully!")
+    db.close()
+
+if __name__ == "__main__":
+    create_embeddings()
+```
+
+Run it:
+```bash
+python backend/create_embeddings.py
+```
+
+## Part 4: Local LLM Integration (Ollama)
+
+### Step 10: Notification Generator with Local LLM
+Create file: `backend/services/notification_generator.py`
+```python
+import ollama
+from typing import Dict, List
+
+class NotificationGenerator:
+    def __init__(self, model_name: str = "llama3:8b"):
+        """Initialize with Ollama model"""
+        self.model_name = model_name
+    
+    def build_citizen_context(self, profile: Dict) -> str:
+        """Build context from citizen profile"""
+        context_parts = [
+            f"Citizen Profile:",
+            f"- Age Range: {profile.get('age_range', 'Not specified')}",
+            f"- Location: {profile.get('location_zone', 'Not specified')}",
+            f"- Occupation: {profile.get('occupation_category', 'Not specified')}"
+        ]
+        
+        if profile.get('registered_services'):
+            services = ', '.join(profile['registered_services'])
+            context_parts.append(f"- Registered Services: {services}")
+        
+        return '\n'.join(context_parts)
+    
+    def generate_notification(self, 
+                            citizen_profile: Dict,
+                            relevant_services: List[Dict]) -> str:
+        """Generate personalized notification using local LLM"""
+        
+        # Build context
+        citizen_context = self.build_citizen_context(citizen_profile)
+        
+        # Build services context
+        services_context = "\n\n".join([
+            f"Service: {svc['metadata']['title']}\n"
+            f"Category: {svc['metadata']['category']}\n"
+            f"Details: {svc['content'][:300]}..."
+            for svc in relevant_services[:3]  # Top 3 services
+        ])
+        
+        # Create prompt
+        prompt = f"""You are a helpful government notification assistant. Create a clear, personalized notification for a citizen based on their profile and relevant services.
+
+{citizen_context}
+
+Relevant Government Services:
+{services_context}
+
+Generate a notification that:
+1. Is friendly and clear
+2. Highlights the most relevant service for this citizen
+3. Includes specific deadlines or actions needed
+4. Is concise (max 150 words)
+5. Has a clear call-to-action
+
+Notification:"""
+
+        # Generate with Ollama
+        response = ollama.generate(
+            model=self.model_name,
+            prompt=prompt
+        )
+        
+        return response['response']
+    
+    def determine_priority(self, services: List[Dict]) -> str:
+        """Determine notification priority"""
+        # Check for urgent deadlines in service content
+        for service in services:
+            content = service.get('content', '').lower()
+            if 'deadline' in content or 'urgent' in content or 'expires' in content:
+                return 'high'
+        return 'normal'
+```
+
+## Part 5: FastAPI Application
+
+### Step 11: Create API Routes
+Create file: `backend/api/main.py`
+```python
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import List, Optional
+from datetime import datetime
+import hashlib
+from sqlalchemy.orm import Session
+
+from models.database import get_db, Citizen, Notification, GovernmentService
+from rag.document_processor import DocumentProcessor
+from services.notification_generator import NotificationGenerator
+
+app = FastAPI(title="Citizen Notification System")
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Initialize services
+doc_processor = DocumentProcessor()
+notif_generator = NotificationGenerator(model_name="llama3:8b")
+
+# Pydantic models
+class CitizenCreate(BaseModel):
+    national_id: str  # Will be hashed
+    age_range: str
+    location_zone: str
+    occupation_category: str
+    language_preference: str = 'en'
+    notification_frequency: str = 'weekly'
+    registered_services: List[str] = []
+
+class NotificationResponse(BaseModel):
+    id: str
+    content: str
+    priority: str
+    created_at: datetime
+    status: str
+
+# Routes
+@app.get("/")
+async def root():
+    return {
+        "message": "Citizen Notification System API",
+        "status": "running",
+        "endpoints": {
+            "register": "/api/citizens/register",
+            "generate": "/api/notifications/generate",
+            "notifications": "/api/notifications/{citizen_id}"
+        }
+    }
+
+@app.post("/api/citizens/register")
+async def register_citizen(citizen_data: CitizenCreate, db: Session = Depends(get_db)):
+    """Register a new citizen"""
+    # Hash the national ID for privacy
+    hashed_id = hashlib.sha256(citizen_data.national_id.encode()).hexdigest()
+    
+    # Check if already exists
+    existing = db.query(Citizen).filter(Citizen.hashed_id == hashed_id).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Citizen already registered")
+    
+    # Create citizen
+    citizen = Citizen(
+        hashed_id=hashed_id,
+        age_range=citizen_data.age_range,
+        location_zone=citizen_data.location_zone,
+        occupation_category=citizen_data.occupation_category,
+        language_preference=citizen_data.language_preference,
+        notification_frequency=citizen_data.notification_frequency,
+        preferences={'registered_services': citizen_data.registered_services}
+    )
+    
+    db.add(citizen)
+    db.commit()
+    db.refresh(citizen)
+    
+    return {
+        "citizen_id": citizen.id,
+        "message": "Citizen registered successfully",
+        "hashed_id": hashed_id[:16] + "..."  # Show partial hash
+    }
+
+@app.post("/api/notifications/generate/{citizen_id}")
+async def generate_notification(citizen_id: str, db: Session = Depends(get_db)):
+    """Generate personalized notification for a citizen"""
+    # Get citizen
+    citizen = db.query(Citizen).filter(Citizen.id == citizen_id).first()
+    if not citizen:
+        raise HTTPException(status_code=404, detail="Citizen not found")
+    
+    # Build search query from profile
+    query_parts = [
+        citizen.age_range,
+        citizen.occupation_category,
+    ]
+    if citizen.preferences and citizen.preferences.get('registered_services'):
+        query_parts.extend(citizen.preferences['registered_services'])
+    
+    query = ' '.join(query_parts)
+    
+    # Search for relevant services
+    relevant_services = doc_processor.search_relevant_services(query, top_k=5)
+    
+    # Generate notification
+    citizen_profile = {
+        'age_range': citizen.age_range,
+        'location_zone': citizen.location_zone,
+        'occupation_category': citizen.occupation_category,
+        'registered_services': citizen.preferences.get('registered_services', []) if citizen.preferences else []
+    }
+    
+    notification_content = notif_generator.generate_notification(
+        citizen_profile=citizen_profile,
+        relevant_services=relevant_services
+    )
+    
+    # Determine priority
+    priority = notif_generator.determine_priority(relevant_services)
+    
+    # Save notification
+    notification = Notification(
+        citizen_id=citizen_id,
+        content=notification_content,
+        notification_type='personalized',
+        priority=priority,
+        status='pending'
+    )
+    
+    db.add(notification)
+    db.commit()
+    db.refresh(notification)
+    
+    return {
+        "notification_id": notification.id,
+        "content": notification.content,
+        "priority": notification.priority,
+        "relevant_services": len(relevant_services)
+    }
+
+@app.get("/api/notifications/{citizen_id}", response_model=List[NotificationResponse])
+async def get_citizen_notifications(citizen_id: str, limit: int = 10, db: Session = Depends(get_db)):
+    """Get notifications for a citizen"""
+    notifications = db.query(Notification)\
+        .filter(Notification.citizen_id == citizen_id)\
+        .order_by(Notification.created_at.desc())\
+        .limit(limit)\
+        .all()
+    
+    return notifications
+
+@app.put("/api/notifications/{notification_id}/read")
+async def mark_notification_read(notification_id: str, db: Session = Depends(get_db)):
+    """Mark notification as read"""
+    notification = db.query(Notification).filter(Notification.id == notification_id).first()
+    if not notification:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    
+    notification.status = 'read'
+    notification.read_at = datetime.utcnow()
+    db.commit()
+    
+    return {"message": "Notification marked as read"}
+
+@app.get("/api/services")
+async def get_services(category: Optional[str] = None, db: Session = Depends(get_db)):
+    """Get all government services"""
+    query = db.query(GovernmentService)
+    if category:
+        query = query.filter(GovernmentService.category == category)
+    
+    services = query.all()
+    return services
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+```
+
+## Part 6: Complete Web Interface
+
+### Step 12: Create Main HTML Page
+Create file: `frontend/index.html`
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Citizen Notification System</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+        h1 {
+            color: #667eea;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 30px;
+            border-bottom: 2px solid #eee;
+        }
+        .tab {
+            padding: 12px 24px;
+            cursor: pointer;
+            background: none;
+            border: none;
+            font-size: 16px;
+            color: #666;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s;
+            font-weight: 500;
+        }
+        .tab:hover {
+            color: #667eea;
+        }
+        .tab.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+        }
+        .tab-content {
+            display: none;
+            animation: fadeIn 0.3s;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 500;
+            font-size: 14px;
+        }
+        input, select, textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #eee;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: border 0.3s;
+            font-family: inherit;
+        }
+        input:focus, select:focus, textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        button {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            font-weight: 600;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        button:active {
+            transform: translateY(0);
+        }
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .notification-card {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 15px;
+            border-left: 4px solid #667eea;
+            transition: transform 0.2s;
+        }
+        .notification-card:hover {
+            transform: translateX(5px);
+        }
+        .notification-card.high {
+            border-left-color: #ff6b6b;
+            background: #fff5f5;
+        }
+        .notification-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            font-size: 12px;
+            color: #666;
+        }
+        .priority-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .priority-high {
+            background: #ff6b6b;
+            color: white;
+        }
+        .priority-normal {
+            background: #51cf66;
+            color: white;
+        }
+        .notification-content {
+            color: #333;
+            line-height: 1.6;
+            margin-bottom: 10px;
+        }
+        .notification-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        .btn-small {
+            padding: 8px 16px;
+            font-size: 13px;
+            width: auto;
+            background: #667eea;
+        }
+        .btn-small.secondary {
+            background: #868e96;
+        }
+        .message {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+            animation: slideDown 0.3s;
+        }
+        @keyframes slideDown {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .message.info {
+            background: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+        }
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 15px;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+        .empty-state-icon {
+            font-size: 48px;
+            margin-bottom: 15px;
+        }
+        .citizen-info {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+        .citizen-info h3 {
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 16px;
+        }
+        .citizen-info p {
+            margin: 5px 0;
+            font-size: 14px;
+            color: #555;
+        }
+        .service-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        .service-card {
+            background: #fff;
+            border: 2px solid #eee;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+        }
+        .service-card h4 {
+            color: #667eea;
+            margin-bottom: 8px;
+        }
+        .service-category {
+            display: inline-block;
+            background: #e9ecef;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            margin-bottom: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏛️ Citizen Notification System</h1>
+        <p class="subtitle">AI-Powered Personalized Government Services & Alerts</p>
+        
+        <div class="tabs">
+            <button class="tab active" onclick="switchTab('register')">Register Citizen</button>
+            <button class="tab" onclick="switchTab('generate')">Generate Notification</button>
+            <button class="tab" onclick="switchTab('view')">My Notifications</button>
+            <button class="tab" onclick="switchTab('services')">All Services</button>
+        </div>
+        
+        <!-- Register Tab -->
+        <div id="register" class="tab-content active">
+            <div id="register-message" class="message"></div>
+            <form onsubmit="registerCitizen(event)">
+                <div class="form-group">
+                    <label>🆔 National ID:</label>
+                    <input type="text" id="national_id" placeholder="Enter your national ID" required>
+                    <small style="color: #666; font-size: 12px;">Your ID will be securely hashed for privacy</small>
+                </div>
+                <div class="form-group">
+                    <label>👤 Age Range:</label>
+                    <select id="age_range" required>
+                        <option value="">Select age range...</option>
+                        <option value="18-29">18-29 years</option>
+                        <option value="30-49">30-49 years</option>
+                        <option value="50-64">50-64 years</option>
+                        <option value="65+">65+ years</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>📍 Location Zone:</label>
+                    <input type="text" id="location_zone" placeholder="e.g., Zone-A, District-1" required>
+                </div>
+                <div class="form-group">
+                    <label>💼 Occupation Category:</label>
+                    <select id="occupation_category" required>
+                        <option value="">Select occupation...</option>
+                        <option value="employed">Employed</option>
+                        <option value="self-employed">Self-Employed</option>
+                        <option value="business-owner">Business Owner</option>
+                        <option value="student">Student</option>
+                        <option value="retired">Retired</option>
+                        <option value="unemployed">Unemployed</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>🌐 Language Preference:</label>
+                    <select id="language_preference">
+                        <option value="en">English</option>
+                        <option value="hi">Hindi</option>
+                        <option value="es">Spanish</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>📅 Notification Frequency:</label>
+                    <select id="notification_frequency">
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                    </select>
+                </div>
+                <button type="submit" id="register-btn">Register Citizen</button>
+            </form>
+        </div>
+        
+        <!-- Generate Tab -->
+        <div id="generate" class="tab-content">
+            <div id="generate-message" class="message"></div>
+            <div id="citizen-info-display" class="citizen-info" style="display: none;"></div>
+            
+            <div class="form-group">
+                <label>Citizen ID:</label>
+                <input type="text" id="gen_citizen_id" placeholder="Enter citizen ID from registration">
+            </div>
+            <button onclick="generateNotification()" id="generate-btn">🤖 Generate AI Notification</button>
+            
+            <div id="generated-notification" style="margin-top: 30px; display: none;">
+                <h3 style="color: #667eea; margin-bottom: 15px;">Generated Notification:</h3>
+                <div id="notification-display" class="notification-card"></div>
+            </div>
+        </div>
+        
+        <!-- View Tab -->
+        <div id="view" class="tab-content">
+            <div id="view-message" class="message"></div>
+            
+            <div class="form-group">
+                <label>Citizen ID:</label>
+                <input type="text" id="view_citizen_id" placeholder="Enter your citizen ID">
+            </div>
+            <button onclick="viewNotifications()" id="view-btn">View My Notifications</button>
+            
+            <div id="notifications-list" style="margin-top: 30px;"></div>
+        </div>
+        
+        <!-- Services Tab -->
+        <div id="services" class="tab-content">
+            <div id="services-message" class="message"></div>
+            <button onclick="loadServices()" style="margin-bottom: 20px;">🔄 Refresh Services</button>
+            <div id="services-list" class="service-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:8000';
+        let currentCitizenId = null;
+
+        // Tab switching
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+            
+            event.target.classList.add('active');
+            document.getElementById(tabName).classList.add('active');
+            
+            // Load services when switching to services tab
+            if (tabName === 'services') {
+                loadServices();
+            }
+        }
+
+        // Show message
+        function showMessage(elementId, message, type) {
+            const messageEl = document.getElementById(elementId);
+            messageEl.textContent = message;
+            messageEl.className = `message ${type}`;
+            messageEl.style.display = 'block';
+            setTimeout(() => {
+                messageEl.style.display = 'none';
+            }, 5000);
+        }
+
+        // Register citizen
+        async function registerCitizen(event) {
+            event.preventDefault();
+            const btn = document.getElementById('register-btn');
+            btn.disabled = true;
+            btn.textContent = 'Registering...';
+
+            const data = {
+                national_id: document.getElementById('national_id').value,
+                age_range: document.getElementById('age_range').value,
+                location_zone: document.getElementById('location_zone').value,
+                occupation_category: document.getElementById('occupation_category').value,
+                language_preference: document.getElementById('language_preference').value,
+                notification_frequency: document.getElementById('notification_frequency').value,
+                registered_services: []
+            };
+
+            try {
+                const response = await fetch(`${API_URL}/api/citizens/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('register-message', 
+                        `✅ Registration successful! Your Citizen ID: ${result.citizen_id}. Please save this ID!`, 
+                        'success');
+                    currentCitizenId = result.citizen_id;
+                    event.target.reset();
+                    
+                    // Copy to clipboard
+                    navigator.clipboard.writeText(result.citizen_id);
+                    alert(`Citizen ID copied to clipboard: ${result.citizen_id}`);
+                } else {
+                    showMessage('register-message', `❌ Error: ${result.detail}`, 'error');
+                }
+            } catch (error) {
+                showMessage('register-message', `❌ Network error: ${error.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Register Citizen';
+            }
+        }
+
+        // Generate notification
+        async function generateNotification() {
+            const citizenId = document.getElementById('gen_citizen_id').value.trim();
+            if (!citizenId) {
+                showMessage('generate-message', '⚠️ Please enter a citizen ID', 'error');
+                return;
+            }
+
+            const btn = document.getElementById('generate-btn');
+            btn.disabled = true;
+            btn.textContent = '🤖 Generating with AI...';
+
+            try {
+                const response = await fetch(`${API_URL}/api/notifications/generate/${citizenId}`, {
+                    method: 'POST'
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('generate-message', 
+                        `✅ Notification generated successfully! Found ${result.relevant_services} relevant services.`, 
+                        'success');
+                    
+                    // Display notification
+                    document.getElementById('generated-notification').style.display = 'block';
+                    const notifCard = document.getElementById('notification-display');
+                    notifCard.className = `notification-card ${result.priority}`;
+                    notifCard.innerHTML = `
+                        <div class="notification-meta">
+                            <span>📋 ID: ${result.notification_id.substring(0, 8)}...</span>
+                            <span class="priority-badge priority-${result.priority}">${result.priority}</span>
+                        </div>
+                        <div class="notification-content">${result.content}</div>
+                        <div style="font-size: 12px; color: #666; margin-top: 10px;">
+                            ℹ️ Based on ${result.relevant_services} relevant government services
+                        </div>
+                    `;
+                } else {
+                    showMessage('generate-message', `❌ Error: ${result.detail}`, 'error');
+                }
+            } catch (error) {
+                showMessage('generate-message', `❌ Network error: ${error.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '🤖 Generate AI Notification';
+            }
+        }
+
+        // View notifications
+        async function viewNotifications() {
+            const citizenId = document.getElementById('view_citizen_id').value.trim();
+            if (!citizenId) {
+                showMessage('view-message', '⚠️ Please enter a citizen ID', 'error');
+                return;
+            }
+
+            const btn = document.getElementById('view-btn');
+            btn.disabled = true;
+            btn.textContent = 'Loading...';
+
+            const listEl = document.getElementById('notifications-list');
+            listEl.innerHTML = '<div class="loading"><div class="spinner"></div>Loading notifications...</div>';
+
+            try {
+                const response = await fetch(`${API_URL}/api/notifications/${citizenId}`);
+                const notifications = await response.json();
+
+                if (response.ok) {
+                    if (notifications.length === 0) {
+                        listEl.innerHTML = `
+                            <div class="empty-state">
+                                <div class="empty-state-icon">📭</div>
+                                <h3>No Notifications</h3>
+                                <p>You don't have any notifications yet. Generate one to get started!</p>
+                            </div>
+                        `;
+                    } else {
+                        listEl.innerHTML = notifications.map(notif => `
+                            <div class="notification-card ${notif.priority}">
+                                <div class="notification-meta">
+                                    <span>📅 ${new Date(notif.created_at).toLocaleString()}</span>
+                                    <span class="priority-badge priority-${notif.priority}">${notif.priority}</span>
+                                </div>
+                                <div class="notification-content">${notif.content}</div>
+                                <div class="notification-actions">
+                                    <button class="btn-small" onclick="markAsRead('${notif.id}')">
+                                        ✓ Mark as Read
+                                    </button>
+                                    <button class="btn-small secondary">
+                                        Status: ${notif.status}
+                                    </button>
+                                </div>
+                            </div>
+                        `).join('');
+                        showMessage('view-message', `✅ Loaded ${notifications.length} notification(s)`, 'success');
+                    }
+                } else {
+                    listEl.innerHTML = '';
+                    showMessage('view-message', '❌ Failed to load notifications', 'error');
+                }
+            } catch (error) {
+                listEl.innerHTML = '';
+                showMessage('view-message', `❌ Network error: ${error.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'View My Notifications';
+            }
+        }
+
+        // Mark notification as read
+        async function markAsRead(notificationId) {
+            try {
+                const response = await fetch(`${API_URL}/api/notifications/${notificationId}/read`, {
+                    method: 'PUT'
+                });
+
+                if (response.ok) {
+                    showMessage('view-message', '✅ Notification marked as read', 'success');
+                    viewNotifications();  // Reload
+                }
+            } catch (error) {
+                showMessage('view-message', `❌ Error: ${error.message}`, 'error');
+            }
+        }
+
+        // Load all services
+        async function loadServices() {
+            const listEl = document.getElementById('services-list');
+            listEl.innerHTML = '<div class="loading"><div class="spinner"></div>Loading government services...</div>';
+
+            try {
+                const response = await fetch(`${API_URL}/api/services`);
+                const services = await response.json();
+
+                if (response.ok && services.length > 0) {
+                    listEl.innerHTML = services.map(service => `
+                        <div class="service-card">
+                            <span class="service-category">${service.category}</span>
+                            <h4>${service.title}</h4>
+                            <p style="color: #666; font-size: 14px; margin-top: 8px;">
+                                ${service.description}
+                            </p>
+                        </div>
+                    `).join('');
+                    showMessage('services-message', `✅ Loaded ${services.length} government services`, 'success');
+                } else {
+                    listEl.innerHTML = `
+                        <div class="empty-state">
+                            <div class="empty-state-icon">📋</div>
+                            <h3>No Services Available</h3>
+                            <p>Run the database initialization script first!</p>
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                listEl.innerHTML = '';
+                showMessage('services-message', `❌ Network error: ${error.message}`, 'error');
+            }
+        }
+
+        // Check API status on load
+        window.addEventListener('load', async () => {
+            try {
+                const response = await fetch(`${API_URL}/`);
+                if (response.ok) {
+                    console.log('✅ API is running');
+                }
+            } catch (error) {
+                alert('⚠️ Backend API is not running! Please start it first with: python backend/api/main.py');
+            }
+        });
+    </script>
+</body>
+</html>
+```
+
+### Step 13: Update FastAPI to serve the frontend
+Add this to `backend/api/main.py` after the imports:
+
+```python
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+import os
+
+# Add after app initialization
+# Serve frontend
+@app.get("/app")
+async def serve_frontend():
+    return FileResponse("frontend/index.html")
+```
+
+## Part 7: Complete Startup Guide
+
+### Step 14: Create startup script
+Create file: `start.bat` (Windows) or `start.sh` (Mac/Linux)
+
+**For Windows (`start.bat`):**
+```batch
+@echo off
+echo ========================================
+echo Citizen Notification System
+echo ========================================
+echo.
+
+echo [1/3] Activating virtual environment...
+call venv\Scripts\activate
+
+echo.
+echo [2/3] Checking Ollama...
+ollama list
+
+echo.
+echo [3/3] Starting FastAPI server...
+echo.
+echo ========================================
+echo   Server starting at http://localhost:8000
+echo   Open browser and visit: http://localhost:8000/app
+echo ========================================
+echo.
+
+python backend/api/main.py
+```
+
+**For Mac/Linux (`start.sh`):**
+```bash
+#!/bin/bash
+echo "========================================"
+echo "Citizen Notification System"
+echo "========================================"
+echo
+
+echo "[1/3] Activating virtual environment..."
+source venv/bin/activate
+
+echo
+echo "[2/3] Checking Ollama..."
+ollama list
+
+echo
+echo "[3/3] Starting FastAPI server..."
+echo
+echo "========================================"
+echo "  Server starting at http://localhost:8000"
+echo "  Open browser and visit: http://localhost:8000/app"
+echo "========================================"
+echo
+
+python backend/api/main.py
+```
+
+Make it executable (Mac/Linux):
+```bash
+chmod +x start.sh
+```
+
+## Part 8: Quick Start Instructions
+
+### One-time Setup (First time only):
+```bash
+# 1. Create virtual environment
+python -m venv venv
+
+# 2. Activate it
+# Windows:
+venv\Scripts\activate
+# Mac/Linux:
+source venv/bin/activate
+
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Initialize database
+python backend/init_db.py
+
+# 5. Create embeddings
+python backend/create_embeddings.py
+```
+
+### Running the Application:
+
+**Windows:**
+```bash
+start.bat
+```
+
+**Mac/Linux:**
+```bash
+./start.sh
+```
+
+**OR manually:**
+```bash
+# 1. Activate virtual environment
+venv\Scripts\activate  # Windows
+source venv/bin/activate  # Mac/Linux
+
+# 2. Start the server
+python backend/api/main.py
+```
+
+### Access the Application:
+1. Open browser
+2. Go to: **http://localhost:8000/app**
+3. Start using the system!
+
+## Testing the System
+
+### Test Flow:
+1. **Register a Citizen**
+   - Fill in the form
+   - Copy your Citizen ID (very important!)
+
+2. **Generate Notification**
+   - Paste your Citizen ID
+   - Click "Generate AI Notification"
+   - Wait for AI to create personalized message (may take 10-30 seconds with llama3:8b)
+
+3. **View Notifications**
+   - Paste your Citizen ID
+   - See all your notifications
+
+4. **Browse Services**
+   - Click "All Services" tab
+   - See available government services
+
+## Troubleshooting
+
+**Problem: "Ollama not found"**
+```bash
+# Make sure Ollama is running
+ollama serve
+
+# In another terminal, verify:
+ollama list
+```
+
+**Problem: "Module not found"**
+```bash
+# Make sure virtual environment is activated
+pip install -r requirements.txt
+```
+
+**Problem: "Database error"**
+```bash
+# Re-initialize database
+python backend/init_db.py
+```
+
+**Problem: "Slow AI generation"**
+```bash
+# llama3:8b needs good hardware
+# Try smaller model if too slow:
+ollama pull gemma:2b
+
+# Then update backend/services/notification_generator.py
+# Change: model_name="llama3:8b" to model_name="gemma:2b"
+```
+
+## Project Structure:
+```
+citizen_notifications/
+├── backend/
+│   ├── api/
+│   │   └── main.py                 # FastAPI application
+│   ├── services/
+│   │   └── notification_generator.py  # AI notification generator
+│   ├── models/
+│   │   └── database.py             # Database models
+│   ├── rag/
+│   │   └── document_processor.py   # RAG implementation
+│   ├── init_db.py                  # Database initialization
+│   └── create_embeddings.py        # Create vector embeddings
+├── frontend/
+│   └── index.html                  # Web interface
+├── data/
+│   ├── sqlite/
+│   │   └── citizens.db             # SQLite database
+│   └── embeddings/                 # Vector embeddings storage
+├── venv/                           # Virtual environment
+├── requirements.txt                # Python dependencies
+└── start.bat / start.sh           # Startup script
+```
+
+---
+
+## 🎉 You're Done!
+
+Your local AI-powered citizen notification system is ready!
+
+**Features:**
+✅ Free local LLM (llama3:8b via Ollama)
+✅ Vector database with RAG (ChromaDB)
+✅ Privacy-focused (hashed IDs)
+✅ Web-based interface
+✅ Personalized notifications
+✅ All running locally on your machine
+
+**Next Steps:**
+- Add more government services to database
+- Customize notification templates
+- Add email/SMS delivery
+- Deploy to cloud when ready
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Citizen Notification System</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+        h1 {
+            color: #667eea;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+        }
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 30px;
+            border-bottom: 2px solid #eee;
+        }
+        .tab {
+            padding: 10px 20px;
+            cursor: pointer;
+            background: none;
+            border: none;
+            font-size: 16px;
+            color: #666;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s;
+        }
+        .tab.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+        }
+        .tab-content {
+            display: none;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #333;
+            font-weight: 500;
+        }
+        input, select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #eee;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: border 0.3s;
+        }
+        input:focus, select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background: #5568d3;
+        }
+        .notification-card {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 15px;
+            border-left: 4px solid #667eea;
+        }
+        .notification-card.high {
+            border-left-color: #ff6b6b;
+        }
+        .notification-meta {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 12px;
+            color: #666;
+        }
+        .priority-badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+        }
+        .priority-high {
+            background: #ff6b6b;
+            color: white;
+        }
+        .priority-normal {
+            background: #51cf66;
+            color: white;
+        }
+        .message {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+        }
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .loading {
+            text-align: center;
+            padding: 20px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏛️ Citizen Notification System</h1>
+        <p class="subtitle">Personalized Government Services & Alerts</p>
+        
+        <div class="tabs">
+            <button class="tab active" onclick="switchTab('register')">Register</button>
+            <button class="tab" onclick="switchTab('generate')">Generate Notification</button>
+            <button class="tab" onclick="switchTab('view')">View Notifications</button>
+        </div>
+        
+        <!-- Register Tab -->
+        <div id="register" class="tab-content active">
+            <div id="register-message" class="message"></div>
+            <form onsubmit="registerCitizen(event)">
+                <div class="form-group">
+                    <label>National ID:</label>
+                    <input type="text" id="national_id" required>
+                </div>
+                <div class="form-group">
+                    <label>Age Range:</label>
+                    <select id="age_range" required>
+                        <option value="">Select...</option>
+                        <option value="18-29">18-29</option>
+                        <option value="30-49">30-49</option>
+                        <option value="50-64">50-64</option>
+                        <option value="65+">65+</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Location Zone:</label>
+                    <input type="text" id="location_zone" placeholder="e.g., Zone-A" required>
+                </div>
+                <div class="form-group">
+                    <label>Occupation Category:</label>
+                    <select id="occupation_category" required>
+                        <option value="">Select...</option>
+                        <option value="employed">Employed</option>
+                        <option value="self-employed">Self-Employed</option>
+                        <option value="business-owner">Business Owner</option>
+                        <option value="student
